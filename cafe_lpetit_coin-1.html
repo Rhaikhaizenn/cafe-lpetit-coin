@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <meta name="theme-color" content="#3B1F0A"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="L Petit Coin"/>
+  <title>Café L Petit Coin</title>
+  <script>
+    const manifest={name:"Café L Petit Coin",short_name:"L Petit Coin",start_url:"./",display:"standalone",background_color:"#F5EDD6",theme_color:"#3B1F0A",orientation:"portrait",icons:[{src:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%233B1F0A' rx='20'/><text y='65' x='50' text-anchor='middle' font-size='55'>☕</text></svg>",sizes:"512x512",type:"image/svg+xml"}]};
+    const bl=new Blob([JSON.stringify(manifest)],{type:'application/json'});
+    const lk=document.createElement('link');lk.rel='manifest';lk.href=URL.createObjectURL(bl);document.head.appendChild(lk);
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+    html{height:100%}
+    body{height:100%;background:#F5EDD6;font-family:Georgia,serif}
+    #root{height:100%}
+    input[type=text],input[type=date],input[type=number],select,button{font-family:Georgia,serif}
+    input[type=text],input[type=number]{-webkit-appearance:none;appearance:none}
+    input:focus{outline:2px solid #C8860A}
+    /* Layout principal */
+    .layout{display:flex;flex-direction:column;height:100vh;max-width:480px;margin:0 auto;background:#F5EDD6}
+    .header{flex-shrink:0;background:#3B1F0A;padding:12px 16px;display:flex;align-items:center;justify-content:space-between}
+    .goldbar{flex-shrink:0;height:3px;background:linear-gradient(90deg,#C8860A,#FFD980,#C8860A)}
+    .content{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:16px}
+    .navbar{flex-shrink:0;background:#3B1F0A;display:flex;border-top:3px solid #C8860A}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  if('serviceWorker' in navigator){
+    const sw=`const C='cafe-v5';self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(['./']))));self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));`;
+    navigator.serviceWorker.register(URL.createObjectURL(new Blob([sw],{type:'application/javascript'})));
+  }
+</script>
+
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const TAUX_DEF={CI:10,CE:8,CC:5,Gp:40,GM:35,GE:25};
+const MENUS_BASE=[
+  {nom:"Tasse simple",               prix:200,taux:{...TAUX_DEF}},
+  {nom:"Tasse pain",                 prix:300,taux:{...TAUX_DEF}},
+  {nom:"2 Oeufs Spaghetti",          prix:400,taux:{...TAUX_DEF}},
+  {nom:"1 Oeuf Spaghetti",           prix:250,taux:{...TAUX_DEF}},
+  {nom:"Oeuf simple",                prix:150,taux:{...TAUX_DEF}},
+  {nom:"02 Oeufs simples",           prix:250,taux:{...TAUX_DEF}},
+  {nom:"Salade",                     prix:700,taux:{...TAUX_DEF}},
+  {nom:"Sauté de pattes",            prix:400,taux:{...TAUX_DEF}},
+  {nom:"Sauté aux pattes + Sardine", prix:600,taux:{...TAUX_DEF}},
+];
+const COLS=["CI","CE","CC","Rp","Gp","GM","GE"];
+const CUMUL0={prixTotal:0,CI:0,CE:0,CC:0,Rp:0,Gp:0,GM:0,GE:0};
+
+function calculer(prix,taux){
+  const CI=prix*taux.CI/100,CE=prix*taux.CE/100,CC=prix*taux.CC/100;
+  const Rp=prix-CI-CE-CC;
+  const tot=(taux.Gp+taux.GM+taux.GE)||100;
+  return{CI,CE,CC,Rp,Gp:Rp*taux.Gp/tot,GM:Rp*taux.GM/tot,GE:Rp*taux.GE/tot};
+}
+
+function fmt(n){return Math.round(n).toLocaleString("fr-FR")+" F";}
+function today(){return new Date().toISOString().slice(0,10);}
+
+function exportConfig(menus){
+  const config={version:1,date:today(),menus:menus.map(m=>({nom:m.nom,prix:m.prix,taux:{...m.taux}}))};
+  const blob=new Blob([JSON.stringify(config,null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;a.download="config_cafe_lpetit_coin.json";
+  document.body.appendChild(a);a.click();
+  document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+
+function importConfig(file,onSuccess){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const config=JSON.parse(e.target.result);
+      if(!config.menus||!Array.isArray(config.menus))throw new Error("Format invalide");
+      onSuccess(config.menus);
+    }catch{alert("Fichier invalide. Vérifie que c'est bien le fichier de configuration du Café L Petit Coin.");}
+  };
+  reader.readAsText(file);
+}
+
+function pdfCSS(){return`*{box-sizing:border-box;margin:0;padding:0}body{font-family:Georgia,serif;background:#f5edd6;padding:20px;color:#1a0a00}.brand{background:#3b1f0a;color:#ffd980;padding:10px 16px;border-radius:8px;border:2px solid #c8860a;display:inline-block;margin-bottom:14px}.bs{font-style:italic;font-size:11px;color:#c8860a}.bn{font-size:20px;font-weight:bold}h2{color:#3b1f0a;margin-bottom:4px}.sub{color:#c8860a;font-size:12px;font-style:italic;margin-bottom:14px}.gl{height:3px;background:linear-gradient(90deg,#c8860a,#ffd980,#c8860a);margin-bottom:16px}table{width:100%;border-collapse:collapse;font-size:11px;margin-bottom:16px}th{background:#3b1f0a;color:#ffd980;padding:7px 5px;border:1px solid #c8860a;text-align:center}td{padding:6px;border:1px solid #c8860a44;text-align:right}td.l{text-align:left}tfoot td{background:#3b1f0a;color:#ffd980;font-weight:bold}.foot{text-align:center;color:#5c3a1a;font-style:italic;font-size:11px;margin-top:12px}@media print{body{padding:10px}@page{margin:1cm}}`;}
+
+function dlPDF(html,nom){
+  const blob=new Blob([html],{type:"text/html;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;a.download=nom+"_"+today()+".html";
+  document.body.appendChild(a);a.click();
+  document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+
+function exportCommandes(commandes,totaux){
+  const rows=commandes.map((c,i)=>`<tr style="background:${i%2===0?'#fff8ec':'#f5edd6'}"><td class="l">${c.menu}</td><td>${fmt(c.prixTotal)}</td><td style="text-align:center">${c.date}</td>${COLS.map(col=>`<td>${fmt(c[col])}</td>`).join("")}</tr>`).join("");
+  dlPDF(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Commandes</title><style>${pdfCSS()}</style></head><body>
+  <div class="brand"><div class="bs">Café</div><div class="bn">L Petit Coin</div></div>
+  <h2>Tableau des commandes</h2><p class="sub">Exporté le ${new Date().toLocaleDateString("fr-FR")} · ${commandes.length} commande(s) · Total : ${fmt(totaux.prixTotal)}</p>
+  <div class="gl"></div>
+  <table><thead><tr><th>Commande</th><th>Total</th><th>Date</th>${COLS.map(c=>`<th>${c}</th>`).join("")}</tr></thead>
+  <tbody>${rows}</tbody>
+  <tfoot><tr><td class="l" colspan="2">TOTAUX</td><td></td>${COLS.map(c=>`<td>${fmt(totaux[c]||0)}</td>`).join("")}</tr></tfoot></table>
+  <div class="foot">Café L Petit Coin</div><script>window.onload=()=>setTimeout(()=>window.print(),400);<\/script></body></html>`,"commandes");
+}
+
+function exportCumul(cumul,depenses){
+  const dRows=depenses.map((d,i)=>`<tr style="background:${i%2===0?'#fff8ec':'#f5edd6'}"><td class="l">${d.description}</td><td class="l">${d.source}</td><td>${fmt(d.montant)}</td><td style="text-align:center">${d.date}</td></tr>`).join("");
+  dlPDF(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cumul</title><style>${pdfCSS()}</style></head><body>
+  <div class="brand"><div class="bs">Café</div><div class="bn">L Petit Coin</div></div>
+  <h2>Cumul & Dépenses</h2><p class="sub">Exporté le ${new Date().toLocaleDateString("fr-FR")}</p>
+  <div class="gl"></div>
+  <table><thead><tr><th>Rubrique</th><th>Montant</th></tr></thead>
+  <tbody><tr><td class="l"><strong>Total cumulé</strong></td><td><strong>${fmt(cumul.prixTotal)}</strong></td></tr>
+  ${COLS.map(c=>`<tr><td class="l">${c}</td><td>${fmt(cumul[c]||0)}</td></tr>`).join("")}</tbody></table>
+  ${depenses.length>0?`<h2 style="color:#3b1f0a;margin-bottom:8px">Dépenses</h2>
+  <table><thead><tr><th>Description</th><th>Source</th><th>Montant</th><th>Date</th></tr></thead>
+  <tbody>${dRows}</tbody>
+  <tfoot><tr><td class="l" colspan="2">TOTAL DÉPENSES</td><td>${fmt(depenses.reduce((s,d)=>s+d.montant,0))}</td><td></td></tr></tfoot></table>`:""}
+  <div class="foot">Café L Petit Coin</div><script>window.onload=()=>setTimeout(()=>window.print(),400);<\/script></body></html>`,"cumul_depenses");
+}
+
+// ── Styles inline ─────────────────────────────────────────────────────────────
+const S={
+  sec:{padding:"12px 12px 0"},
+  card:{background:"#FFF8EC",borderRadius:10,border:"1.5px solid #C8860A",padding:14,marginBottom:12,boxShadow:"0 2px 8px #C8860A18"},
+  lbl:{color:"#3B1F0A",fontWeight:"bold",fontSize:13,marginBottom:6,display:"block"},
+  sel:{width:"100%",padding:"10px 8px",borderRadius:8,border:"1.5px solid #C8860A",background:"#FFF8EC",fontSize:14,color:"#1A0A00",marginBottom:10},
+  inp:{width:"100%",padding:"10px 8px",borderRadius:8,border:"1.5px solid #C8860A",background:"#FFF8EC",fontSize:16,color:"#1A0A00",marginBottom:10,boxSizing:"border-box"},
+  btn:{background:"#3B1F0A",color:"#FFD980",border:"none",borderRadius:8,padding:"12px 16px",fontWeight:"bold",fontSize:14,cursor:"pointer",width:"100%"},
+  btnG:{background:"#C8860A",color:"#FFF8EC",border:"none",borderRadius:8,padding:"12px 16px",fontWeight:"bold",fontSize:14,cursor:"pointer",width:"100%"},
+  btnR:{background:"#6B0F1A",color:"#FFF",border:"none",borderRadius:6,padding:"4px 10px",fontSize:11,cursor:"pointer"},
+  navB:(a)=>({flex:1,padding:"8px 2px",background:a?"#C8860A":"transparent",color:a?"#3B1F0A":"#FFD980",border:"none",fontSize:9,fontWeight:"bold",cursor:"pointer",textAlign:"center"}),
+  tbox:{background:"#3B1F0A",borderRadius:10,padding:14,margin:"12px 12px 0"},
+  tT:{color:"#FFD980",fontWeight:"bold",fontSize:14,marginBottom:10,textAlign:"center"},
+  g2:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8},
+  chip:{background:"#2A1A08",borderRadius:8,padding:"8px 10px",borderLeft:"3px solid #C8860A"},
+  cL:{color:"#C8860A",fontSize:11,fontWeight:"bold"},
+  cV:{color:"#FFD980",fontSize:15,fontWeight:"bold"},
+  thin:{height:1,background:"#C8860A33",margin:"10px 0"},
+};
+
+// ── Checkbox item ──────────────────────────────────────────────────────────────
+function MenuCheckItem({menu,checked,nbre,onCheck,onNbre}){
+  return(
+    <div onClick={onCheck} style={{background:checked?"#2A1A08":"#FFF8EC",border:`2px solid ${checked?"#C8860A":"#C8860A55"}`,borderRadius:10,padding:"10px 12px",marginBottom:8,cursor:"pointer"}}>
+      <div style={{display:"flex",alignItems:"center",gap:10}}>
+        <div style={{width:24,height:24,borderRadius:6,border:`2px solid ${checked?"#C8860A":"#8B5A2B"}`,background:checked?"#C8860A":"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+          {checked&&<span style={{color:"#3B1F0A",fontSize:16,fontWeight:"bold",lineHeight:1}}>✓</span>}
+        </div>
+        <div style={{flex:1}}>
+          <div style={{color:checked?"#FFD980":"#1A0A00",fontWeight:"bold",fontSize:14}}>{menu.nom}</div>
+          <div style={{color:checked?"#C8860A":"#5C3A1A",fontSize:12}}>{menu.prix} Frs</div>
+        </div>
+        {checked&&(
+          <div onClick={e=>e.stopPropagation()} style={{display:"flex",alignItems:"center",gap:6}}>
+            <button onClick={()=>onNbre(Math.max(1,nbre-1))} style={{width:28,height:28,borderRadius:6,background:"#6B0F1A",color:"#FFF",border:"none",fontSize:18,cursor:"pointer",lineHeight:1}}>−</button>
+            <span style={{color:"#FFD980",fontWeight:"bold",fontSize:16,minWidth:20,textAlign:"center"}}>{nbre}</span>
+            <button onClick={()=>onNbre(nbre+1)} style={{width:28,height:28,borderRadius:6,background:"#1A4A1A",color:"#FFF",border:"none",fontSize:18,cursor:"pointer",lineHeight:1}}>+</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Page Accueil ──────────────────────────────────────────────────────────────
+function PageHome({commandes,cumul,depenses,setPage,deferredPrompt,onInstall}){
+  const totalDep=depenses.reduce((s,d)=>s+d.montant,0);
+  return(
+    <div style={S.sec}>
+      <div style={S.card}>
+        <div style={{textAlign:"center",marginBottom:14}}>
+          <div style={{fontSize:40}}>☕</div>
+          <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:17}}>Café L Petit Coin</div>
+          <div style={{color:"#C8860A",fontSize:12,fontStyle:"italic"}}>Gestion des commandes</div>
+        </div>
+        <div style={S.thin}/>
+        <div style={{display:"flex",flexDirection:"column",gap:10,marginTop:12}}>
+          <button style={S.btn} onClick={()=>setPage("saisie")}>➕  Nouvelle commande</button>
+          <button style={S.btnG} onClick={()=>setPage("tableau")}>
+            📋  Commandes {commandes.length>0&&<span style={{background:"#3B1F0A",color:"#FFD980",borderRadius:10,padding:"1px 8px",fontSize:11}}>{commandes.length}</span>}
+          </button>
+          <button style={{...S.btn,background:"#1A3A5C"}} onClick={()=>setPage("cumul")}>📊  Cumul des valeurs</button>
+          <button style={{...S.btn,background:"#5C1A1A"}} onClick={()=>setPage("depenses")}>💸  Dépenses {depenses.length>0&&<span style={{background:"#FFD980",color:"#3B1F0A",borderRadius:10,padding:"1px 8px",fontSize:11}}>{depenses.length}</span>}</button>
+          <button style={{...S.btn,background:"#2A4A1A"}} onClick={()=>setPage("ajout")}>🍽️  Ajouter un plat</button>
+          <button style={{...S.btn,background:"#5C3A1A"}} onClick={()=>setPage("taux")}>⚙️  Taux par menu</button>
+          {deferredPrompt?(
+            <button onClick={onInstall} style={{...S.btn,background:"#4A1A5C",border:"2px solid #C8860A"}}>📲  Installer sur l'écran d'accueil</button>
+          ):(
+            <div style={{background:"#2A1A08",borderRadius:8,padding:"10px 12px",fontSize:12,color:"#C8860A",textAlign:"center"}}>📲 Chrome (⋮) → "Ajouter à l'écran d'accueil"</div>
+          )}
+        </div>
+      </div>
+      {(cumul.prixTotal>0||totalDep>0)&&(
+        <div style={S.tbox}>
+          <div style={S.tT}>📊 Résumé</div>
+          <div style={{display:"flex",justifyContent:"space-around"}}>
+            <div style={{textAlign:"center"}}>
+              <div style={{color:"#C8860A",fontSize:11}}>Recettes</div>
+              <div style={{color:"#FFD980",fontSize:20,fontWeight:"bold"}}>{fmt(cumul.prixTotal)}</div>
+            </div>
+            <div style={{width:1,background:"#C8860A44"}}/>
+            <div style={{textAlign:"center"}}>
+              <div style={{color:"#C8860A",fontSize:11}}>Dépenses</div>
+              <div style={{color:"#FF8080",fontSize:20,fontWeight:"bold"}}>{fmt(totalDep)}</div>
+            </div>
+            <div style={{width:1,background:"#C8860A44"}}/>
+            <div style={{textAlign:"center"}}>
+              <div style={{color:"#C8860A",fontSize:11}}>Solde</div>
+              <div style={{color:cumul.prixTotal-totalDep>=0?"#90EE90":"#FF8080",fontSize:20,fontWeight:"bold"}}>{fmt(cumul.prixTotal-totalDep)}</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Page Saisie ───────────────────────────────────────────────────────────────
+function PageSaisie({menus,onAjouter,setPage}){
+  const [sels,setSels]=useState({});
+  const [date,setDate]=useState(today());
+  function toggle(i){setSels(p=>{if(p[i]!==undefined){const n={...p};delete n[i];return n;}return{...p,[i]:1};});}
+  function setN(i,n){setSels(p=>({...p,[i]:n}));}
+  const selList=Object.entries(sels).map(([i,n])=>({menuIdx:parseInt(i),nbre:n}));
+  const has=selList.length>0;
+  let prev=null;
+  if(has){
+    let r={prixTotal:0,CI:0,CE:0,CC:0,Rp:0,Gp:0,GM:0,GE:0};
+    selList.forEach(({menuIdx,nbre})=>{
+      const m=menus[menuIdx],px=m.prix*nbre,c=calculer(px,m.taux);
+      r.prixTotal+=px;COLS.forEach(col=>{r[col]+=c[col];});
+    });
+    prev=r;
+  }
+  function valider(){
+    if(!has)return;
+    const label=selList.map(({menuIdx,nbre})=>`${menus[menuIdx].nom}×${nbre}`).join(" + ");
+    onAjouter({id:Date.now(),menu:label,prixTotal:prev.prixTotal,date,...Object.fromEntries(COLS.map(c=>[c,prev[c]]))});
+    setPage("tableau");
+  }
+  return(
+    <div style={S.sec}>
+      <div style={S.card}>
+        <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:15,marginBottom:4}}>➕ Nouvelle commande</div>
+        <div style={{color:"#5C3A1A",fontSize:12,marginBottom:10}}>Cochez un ou plusieurs plats</div>
+        <div style={S.thin}/>
+        {menus.map((m,i)=>(
+          <MenuCheckItem key={i} menu={m} checked={sels[i]!==undefined} nbre={sels[i]||1} onCheck={()=>toggle(i)} onNbre={(n)=>setN(i,n)}/>
+        ))}
+        {has&&<div style={{background:"#1A3A08",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:13,color:"#90EE90"}}>{selList.length} plat(s) · <strong>{fmt(prev.prixTotal)}</strong></div>}
+        <label style={S.lbl}>Date</label>
+        <input type="date" value={date} style={S.inp} onChange={e=>setDate(e.target.value)}/>
+        {prev&&(
+          <div style={{background:"#2A1A08",borderRadius:8,padding:12,marginBottom:14}}>
+            <div style={{color:"#FFD980",fontWeight:"bold",marginBottom:8}}>💰 Total : {fmt(prev.prixTotal)}</div>
+            <div style={S.g2}>{COLS.map(col=>(<div key={col} style={S.chip}><div style={S.cL}>{col}</div><div style={S.cV}>{fmt(prev[col])}</div></div>))}</div>
+          </div>
+        )}
+        <div style={{display:"flex",gap:10}}>
+          <button style={{...S.btn,flex:1,opacity:!has?0.5:1}} onClick={valider} disabled={!has}>✅ Valider</button>
+          <button style={{...S.btnG,flex:1}} onClick={()=>setPage("home")}>Annuler</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Page Tableau + Dépenses ───────────────────────────────────────────────────
+function PageTableau({commandes,depenses,totaux,onSupprimer,onReset,setPage}){
+  const totalDep=depenses.reduce((s,d)=>s+d.montant,0);
+  const [confirmReset,setConfirmReset]=useState(false);
+  function doReset(){onReset();setConfirmReset(false);}
+  return(
+    <div style={S.sec}>
+      {/* Totaux commandes */}
+      <div style={{...S.tbox,margin:"0 0 12px"}}>
+        <div style={S.tT}>📋 {commandes.length} commande(s) · {fmt(totaux.prixTotal)}</div>
+        <div style={S.g2}>{COLS.map(col=>(<div key={col} style={S.chip}><div style={S.cL}>{col}</div><div style={S.cV}>{fmt(totaux[col]||0)}</div></div>))}</div>
+        <div style={{display:"flex",gap:10,marginTop:12}}>
+          <button style={{...S.btnG,flex:1}} onClick={()=>exportCommandes(commandes,totaux)}>📄 Exporter PDF</button>
+          <button style={{...S.btn,flex:1,background:"#6B0F1A"}} onClick={()=>setConfirmReset(true)}>🗑 Tout effacer</button>
+        </div>
+      </div>
+
+      {/* Confirmation reset */}
+      {confirmReset&&(
+        <div style={{background:"#6B0F1A",borderRadius:10,padding:14,margin:"0 0 12px",border:"2px solid #C8860A"}}>
+          <div style={{color:"#FFF",fontSize:14,marginBottom:10,textAlign:"center"}}>⚠️ Effacer toutes les commandes ?</div>
+          <div style={{display:"flex",gap:10}}>
+            <button style={{...S.btn,flex:1,background:"#C8860A",color:"#3B1F0A"}} onClick={doReset}>✅ Confirmer</button>
+            <button style={{...S.btnG,flex:1}} onClick={()=>setConfirmReset(false)}>Annuler</button>
+          </div>
+        </div>
+      )}
+      {/* Liste commandes */}
+      {commandes.length===0?(
+        <div style={{textAlign:"center",padding:30,color:"#5C3A1A"}}>
+          <div style={{fontSize:40,marginBottom:8}}>📋</div>
+          <div style={{marginBottom:12}}>Aucune commande</div>
+          <button style={{...S.btn,width:"auto",padding:"10px 20px"}} onClick={()=>setPage("saisie")}>Ajouter</button>
+        </div>
+      ):(
+        [...commandes].reverse().map(c=>(
+          <div key={c.id} style={{...S.card,borderLeft:"4px solid #C8860A"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+              <div style={{flex:1,paddingRight:8}}>
+                <div style={{fontWeight:"bold",color:"#1A0A00",fontSize:13}}>{c.menu}</div>
+                <div style={{color:"#5C3A1A",fontSize:11}}>{c.date}</div>
+              </div>
+              <div style={{textAlign:"right",flexShrink:0}}>
+                <div style={{fontWeight:"bold",color:"#3B1F0A",fontSize:14}}>{fmt(c.prixTotal)}</div>
+                <button style={S.btnR} onClick={()=>onSupprimer(c.id)}>🗑</button>
+              </div>
+            </div>
+            <div style={S.thin}/>
+            <div style={S.g2}>{COLS.map(col=>(<div key={col} style={{display:"flex",justifyContent:"space-between",padding:"2px 0"}}><span style={{color:"#C8860A",fontSize:12,fontWeight:"bold"}}>{col}</span><span style={{color:"#1A0A00",fontSize:12}}>{fmt(c[col])}</span></div>))}</div>
+          </div>
+        ))
+      )}
+
+      {/* Séparateur dépenses */}
+      <div style={{background:"#5C1A1A",borderRadius:10,padding:12,marginBottom:12,marginTop:4}}>
+        <div style={{color:"#FFD980",fontWeight:"bold",fontSize:14,textAlign:"center"}}>💸 Dépenses du jour · {fmt(totalDep)}</div>
+      </div>
+
+      {depenses.length===0?(
+        <div style={{textAlign:"center",padding:20,color:"#5C3A1A"}}>
+          <div>Aucune dépense enregistrée</div>
+          <button style={{...S.btn,marginTop:10,width:"auto",padding:"8px 20px",background:"#5C1A1A"}} onClick={()=>setPage("depenses")}>Ajouter une dépense</button>
+        </div>
+      ):(
+        depenses.map(d=>(
+          <div key={d.id} style={{...S.card,borderLeft:"4px solid #6B0F1A"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontWeight:"bold",color:"#1A0A00",fontSize:13}}>{d.description}</div>
+                <div style={{color:"#5C3A1A",fontSize:11}}>{d.date} · Prélevé sur <strong>{d.source}</strong></div>
+              </div>
+              <div style={{textAlign:"right",flexShrink:0}}>
+                <div style={{fontWeight:"bold",color:"#6B0F1A",fontSize:14}}>−{fmt(d.montant)}</div>
+              </div>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+// ── Page Cumul ────────────────────────────────────────────────────────────────
+function PageCumul({cumul,depenses,onReset}){
+  const [confirm,setConfirm]=useState(false);
+  // Cumul net = cumul - dépenses par source
+  const depParSource={};
+  depenses.forEach(d=>{depParSource[d.source]=(depParSource[d.source]||0)+d.montant;});
+  return(
+    <div style={S.sec}>
+      <div style={S.card}>
+        <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:15,marginBottom:4}}>📊 Cumul des valeurs</div>
+        <div style={{color:"#5C3A1A",fontSize:12,marginBottom:12}}>Totaux depuis la dernière réinitialisation</div>
+        <div style={S.thin}/>
+        <div style={{background:"#3B1F0A",borderRadius:8,padding:12,marginBottom:12,textAlign:"center"}}>
+          <div style={{color:"#C8860A",fontSize:12,fontWeight:"bold"}}>PRIX TOTAL CUMULÉ</div>
+          <div style={{color:"#FFD980",fontSize:26,fontWeight:"bold"}}>{fmt(cumul.prixTotal)}</div>
+        </div>
+        {/* Grille brute */}
+        <div style={{fontWeight:"bold",color:"#6B0F1A",fontSize:12,marginBottom:6}}>▸ Valeurs brutes</div>
+        <div style={S.g2}>
+          {COLS.map(col=>{
+            const dep=depParSource[col]||0;
+            const net=(cumul[col]||0)-dep;
+            return(
+              <div key={col} style={{...S.chip,position:"relative"}}>
+                <div style={S.cL}>{col}</div>
+                <div style={S.cV}>{fmt(cumul[col]||0)}</div>
+                {dep>0&&<div style={{color:"#FF8080",fontSize:10}}>−{fmt(dep)} dép.</div>}
+                {dep>0&&<div style={{color:"#90EE90",fontSize:11,fontWeight:"bold"}}>= {fmt(net)}</div>}
+              </div>
+            );
+          })}
+        </div>
+        <div style={{background:"#1A4A1A",color:"#90EE90",borderRadius:8,padding:"8px 12px",margin:"12px 0",fontSize:12}}>
+          ✅ CI+CE+CC+Gp+GM+GE = {fmt((cumul.CI||0)+(cumul.CE||0)+(cumul.CC||0)+(cumul.Gp||0)+(cumul.GM||0)+(cumul.GE||0))}
+        </div>
+        <div style={{display:"flex",gap:10,marginTop:10}}>
+          <button style={{...S.btnG,flex:1}} onClick={()=>exportCumul(cumul,depenses)}>📄 PDF</button>
+          <button style={{...S.btn,flex:1,background:"#6B0F1A"}} onClick={()=>setConfirm(true)}>🔄 Réinitialiser</button>
+        </div>
+        {confirm&&(
+          <div style={{background:"#6B0F1A",borderRadius:8,padding:12,marginTop:12}}>
+            <div style={{color:"#FFF",fontSize:13,marginBottom:10}}>⚠️ Remettre à zéro ?</div>
+            <div style={{display:"flex",gap:10}}>
+              <button style={{...S.btn,flex:1,background:"#C8860A",color:"#3B1F0A"}} onClick={()=>{onReset();setConfirm(false);}}>✅ Confirmer</button>
+              <button style={{...S.btnG,flex:1}} onClick={()=>setConfirm(false)}>Annuler</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Page Dépenses ─────────────────────────────────────────────────────────────
+function PageDepenses({depenses,cumul,onAjouter,onSupprimer}){
+  const [desc,setDesc]=useState("");
+  const [montant,setMontant]=useState("");
+  const [source,setSource]=useState("CI");
+  const [date,setDate]=useState(today());
+  const [form,setForm]=useState(false);
+
+  function ajouter(){
+    if(!desc.trim()||!parseFloat(montant))return;
+    onAjouter({id:Date.now(),description:desc.trim(),montant:parseFloat(montant),source,date});
+    setDesc("");setMontant("");setForm(false);
+  }
+
+  const totalDep=depenses.reduce((s,d)=>s+d.montant,0);
+
+  return(
+    <div style={S.sec}>
+      {/* Solde par source */}
+      <div style={{...S.tbox,margin:"0 0 12px"}}>
+        <div style={S.tT}>💸 Dépenses · {fmt(totalDep)}</div>
+        <div style={S.g2}>
+          {COLS.map(col=>{
+            const dép=depenses.filter(d=>d.source===col).reduce((s,d)=>s+d.montant,0);
+            const dispo=(cumul[col]||0)-dép;
+            return(
+              <div key={col} style={{...S.chip,borderLeft:`3px solid ${dép>0?"#6B0F1A":"#C8860A"}`}}>
+                <div style={S.cL}>{col}</div>
+                <div style={{color:"#FFD980",fontSize:13}}>Cumulé : {fmt(cumul[col]||0)}</div>
+                {dép>0&&<div style={{color:"#FF8080",fontSize:12}}>Dépensé : {fmt(dép)}</div>}
+                <div style={{color:dispo>=0?"#90EE90":"#FF8080",fontSize:13,fontWeight:"bold"}}>Dispo : {fmt(dispo)}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Formulaire ajout */}
+      {!form?(
+        <button style={{...S.btn,background:"#5C1A1A",marginBottom:12}} onClick={()=>setForm(true)}>+ Enregistrer une dépense</button>
+      ):(
+        <div style={S.card}>
+          <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:14,marginBottom:10}}>Nouvelle dépense</div>
+          <label style={S.lbl}>Description</label>
+          <input type="text" enterKeyHint="next" value={desc} placeholder="Ex: Achat de pain"
+            style={S.inp} onChange={e=>setDesc(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+          <label style={S.lbl}>Montant (Frs)</label>
+          <input type="text" inputMode="numeric" enterKeyHint="next" value={montant} placeholder="Ex: 500"
+            style={S.inp} onChange={e=>setMontant(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+          <label style={S.lbl}>Prélevé sur</label>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:10}}>
+            {COLS.map(col=>(
+              <button key={col} onClick={()=>setSource(col)}
+                style={{padding:"8px 14px",borderRadius:8,border:`2px solid ${source===col?"#C8860A":"#C8860A44"}`,background:source===col?"#C8860A":"#FFF8EC",color:source===col?"#3B1F0A":"#1A0A00",fontWeight:"bold",fontSize:14,cursor:"pointer"}}>
+                {col}
+              </button>
+            ))}
+          </div>
+          <label style={S.lbl}>Date</label>
+          <input type="date" value={date} style={S.inp} onChange={e=>setDate(e.target.value)}/>
+          <div style={{display:"flex",gap:10}}>
+            <button style={{...S.btn,flex:1,background:"#5C1A1A",opacity:(!desc.trim()||!parseFloat(montant))?0.5:1}}
+              onClick={ajouter} disabled={!desc.trim()||!parseFloat(montant)}>✅ Enregistrer</button>
+            <button style={{...S.btnG,flex:1}} onClick={()=>setForm(false)}>Annuler</button>
+          </div>
+        </div>
+      )}
+
+      {/* Liste dépenses */}
+      {depenses.length===0?(
+        <div style={{textAlign:"center",padding:30,color:"#5C3A1A"}}>Aucune dépense enregistrée</div>
+      ):(
+        depenses.map(d=>(
+          <div key={d.id} style={{...S.card,borderLeft:"4px solid #6B0F1A"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontWeight:"bold",color:"#1A0A00",fontSize:13}}>{d.description}</div>
+                <div style={{color:"#5C3A1A",fontSize:11}}>{d.date} · sur <strong style={{color:"#C8860A"}}>{d.source}</strong></div>
+              </div>
+              <div style={{textAlign:"right",flexShrink:0}}>
+                <div style={{fontWeight:"bold",color:"#6B0F1A",fontSize:15}}>−{fmt(d.montant)}</div>
+                <button style={S.btnR} onClick={()=>onSupprimer(d.id)}>🗑</button>
+              </div>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+// ── Page Taux ─────────────────────────────────────────────────────────────────
+function PageTaux({menus,onSave,setPage}){
+  const [local,setLocal]=useState(menus.map(m=>({...m,taux:{...m.taux}})));
+  const [idx,setIdx]=useState(0);
+  const m=local[idx];
+  function chg(k,v){setLocal(p=>p.map((x,i)=>i===idx?{...x,taux:{...x.taux,[k]:v}}:x));}
+  function save(){
+    onSave(local.map(m=>({...m,taux:Object.fromEntries(Object.entries(m.taux).map(([k,v])=>[k,parseFloat(v)||0]))})));
+    setPage("home");
+  }
+  const rp=100-(parseFloat(m.taux.CI)||0)-(parseFloat(m.taux.CE)||0)-(parseFloat(m.taux.CC)||0);
+  return(
+    <div style={S.sec}>
+      <div style={S.card}>
+        <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:15,marginBottom:10}}>⚙️ Taux par menu</div>
+        <label style={S.lbl}>Menu</label>
+        {local.map((m,i)=>(
+          <div key={i} onClick={()=>setIdx(i)} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",borderRadius:8,marginBottom:6,background:idx===i?"#2A1A08":"#FFF8EC",border:`1.5px solid ${idx===i?"#C8860A":"#C8860A44"}`,cursor:"pointer"}}>
+            <div style={{width:20,height:20,borderRadius:5,border:`2px solid ${idx===i?"#C8860A":"#8B5A2B"}`,background:idx===i?"#C8860A":"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+              {idx===i&&<span style={{color:"#3B1F0A",fontSize:13,fontWeight:"bold"}}>✓</span>}
+            </div>
+            <span style={{color:idx===i?"#FFD980":"#1A0A00",fontSize:13}}>{m.nom}</span>
+          </div>
+        ))}
+        <div style={S.thin}/>
+        {["CI","CE","CC"].map(k=>(
+          <div key={k} style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+            <span style={{width:40,fontWeight:"bold",color:"#3B1F0A"}}>{k}</span>
+            <input type="text" inputMode="decimal" enterKeyHint="done" value={String(m.taux[k])}
+              style={{...S.inp,marginBottom:0,flex:1}} onChange={e=>chg(k,e.target.value)}
+              onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+            <span style={{color:"#C8860A"}}>%</span>
+          </div>
+        ))}
+        <div style={{background:"#1A4A1A",color:"#90EE90",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:13}}>Rp = {rp.toFixed(1)}%</div>
+        <div style={S.thin}/>
+        {["Gp","GM","GE"].map(k=>(
+          <div key={k} style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+            <span style={{width:40,fontWeight:"bold",color:"#3B1F0A"}}>{k}</span>
+            <input type="text" inputMode="decimal" enterKeyHint="done" value={String(m.taux[k])}
+              style={{...S.inp,marginBottom:0,flex:1}} onChange={e=>chg(k,e.target.value)}
+              onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+            <span style={{color:"#C8860A"}}>%</span>
+          </div>
+        ))}
+        <div style={{display:"flex",gap:10,marginTop:4}}>
+          <button style={{...S.btn,flex:1}} onClick={save}>✅ Enregistrer</button>
+          <button style={{...S.btnG,flex:1}} onClick={()=>setPage("home")}>Annuler</button>
+        </div>
+        <div style={S.thin}/>
+        {/* Export / Import config */}
+        <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:13,marginBottom:8}}>💾 Sauvegarde de la configuration</div>
+        <div style={{display:"flex",gap:10}}>
+          <button style={{...S.btn,flex:1,background:"#1A3A5C",fontSize:13,padding:"10px 8px"}}
+            onClick={()=>exportConfig(local)}>
+            📤 Exporter config
+          </button>
+          <label style={{...S.btnG,flex:1,fontSize:13,padding:"10px 8px",textAlign:"center",cursor:"pointer"}}>
+            📥 Importer config
+            <input type="file" accept=".json" style={{display:"none"}}
+              onChange={e=>{
+                const f=e.target.files[0];
+                if(!f)return;
+                importConfig(f,(menus)=>{
+                  setLocal(menus);
+                  e.target.value="";
+                  alert("✅ Configuration importée ! Appuie sur Enregistrer pour valider.");
+                });
+              }}/>
+          </label>
+        </div>
+        <div style={{background:"#2A1A08",borderRadius:8,padding:"8px 12px",marginTop:8,fontSize:11,color:"#C8860A"}}>
+          💡 Exporte ta config pour la réimporter à chaque mise à jour de l'app
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Page Ajout plat ───────────────────────────────────────────────────────────
+function PageAjout({onAjouter,setPage}){
+  const [nom,setNom]=useState("");
+  const [prix,setPrix]=useState("");
+  const [taux,setTaux]=useState({...TAUX_DEF});
+  function chg(k,v){setTaux(p=>({...p,[k]:v}));}
+  const rp=100-(parseFloat(taux.CI)||0)-(parseFloat(taux.CE)||0)-(parseFloat(taux.CC)||0);
+  function valider(){
+    if(!nom.trim()||!parseFloat(prix))return;
+    onAjouter({nom:nom.trim(),prix:parseFloat(prix),taux:Object.fromEntries(Object.entries(taux).map(([k,v])=>[k,parseFloat(v)||0]))});
+    setPage("home");
+  }
+  return(
+    <div style={S.sec}>
+      <div style={S.card}>
+        <div style={{color:"#3B1F0A",fontWeight:"bold",fontSize:15,marginBottom:12}}>🍽️ Nouveau plat</div>
+        <label style={S.lbl}>Nom</label>
+        <input type="text" enterKeyHint="next" value={nom} placeholder="Ex: Omelette spéciale"
+          style={S.inp} onChange={e=>setNom(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+        <label style={S.lbl}>Prix (Frs)</label>
+        <input type="text" inputMode="numeric" enterKeyHint="next" value={prix} placeholder="Ex: 500"
+          style={S.inp} onChange={e=>setPrix(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+        <div style={S.thin}/>
+        {["CI","CE","CC"].map(k=>(
+          <div key={k} style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+            <span style={{width:40,fontWeight:"bold",color:"#3B1F0A"}}>{k}</span>
+            <input type="text" inputMode="decimal" enterKeyHint="done" value={String(taux[k])}
+              style={{...S.inp,marginBottom:0,flex:1}} onChange={e=>chg(k,e.target.value)}
+              onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+            <span style={{color:"#C8860A"}}>%</span>
+          </div>
+        ))}
+        <div style={{background:"#1A4A1A",color:"#90EE90",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:13}}>Rp = {rp.toFixed(1)}%</div>
+        <div style={S.thin}/>
+        {["Gp","GM","GE"].map(k=>(
+          <div key={k} style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+            <span style={{width:40,fontWeight:"bold",color:"#3B1F0A"}}>{k}</span>
+            <input type="text" inputMode="decimal" enterKeyHint="done" value={String(taux[k])}
+              style={{...S.inp,marginBottom:0,flex:1}} onChange={e=>chg(k,e.target.value)}
+              onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}/>
+            <span style={{color:"#C8860A"}}>%</span>
+          </div>
+        ))}
+        <div style={{display:"flex",gap:10,marginTop:4}}>
+          <button style={{...S.btn,flex:1,opacity:(!nom.trim()||!parseFloat(prix))?0.5:1}}
+            onClick={valider} disabled={!nom.trim()||!parseFloat(prix)}>✅ Ajouter</button>
+          <button style={{...S.btnG,flex:1}} onClick={()=>setPage("home")}>Annuler</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── App Principal ─────────────────────────────────────────────────────────────
+function App(){
+  // Chargement depuis localStorage au démarrage
+  const [menus,setMenus]=useState(()=>{try{const s=localStorage.getItem('clpc_menus');return s?JSON.parse(s):MENUS_BASE;}catch{return MENUS_BASE;}});
+  const [commandes,setCommandes]=useState(()=>{try{const s=localStorage.getItem('clpc_commandes');return s?JSON.parse(s):[];}catch{return [];}});
+  const [depenses,setDepenses]=useState(()=>{try{const s=localStorage.getItem('clpc_depenses');return s?JSON.parse(s):[];}catch{return [];}});
+  const [cumul,setCumul]=useState(()=>{try{const s=localStorage.getItem('clpc_cumul');return s?JSON.parse(s):{...CUMUL0};}catch{return {...CUMUL0};}});
+  const [page,setPage]=useState("home");
+  const [dp,setDp]=useState(null);
+
+  // Sauvegarde automatique à chaque changement
+  useEffect(()=>{try{localStorage.setItem('clpc_menus',JSON.stringify(menus));}catch{}},[menus]);
+  useEffect(()=>{try{localStorage.setItem('clpc_commandes',JSON.stringify(commandes));}catch{}},[commandes]);
+  useEffect(()=>{try{localStorage.setItem('clpc_depenses',JSON.stringify(depenses));}catch{}},[depenses]);
+  useEffect(()=>{try{localStorage.setItem('clpc_cumul',JSON.stringify(cumul));}catch{}},[cumul]);
+
+  useEffect(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();setDp(e);});},[]);
+
+  const totaux=commandes.reduce((acc,c)=>{
+    acc.prixTotal+=c.prixTotal;COLS.forEach(col=>{acc[col]=(acc[col]||0)+c[col];});return acc;
+  },{prixTotal:0});
+
+  function ajouterCommande(c){
+    setCommandes(p=>[...p,c]);
+    setCumul(prev=>({prixTotal:prev.prixTotal+c.prixTotal,...Object.fromEntries(COLS.map(col=>[col,(prev[col]||0)+c[col]]))}));
+  }
+  function supprimerCommande(id){
+    const c=commandes.find(x=>x.id===id);if(!c)return;
+    setCommandes(p=>p.filter(x=>x.id!==id));
+    setCumul(prev=>({prixTotal:Math.max(0,prev.prixTotal-c.prixTotal),...Object.fromEntries(COLS.map(col=>[col,Math.max(0,(prev[col]||0)-c[col])]))}));
+  }
+  function ajouterDepense(d){setDepenses(p=>[...p,d]);}
+  function supprimerDepense(id){setDepenses(p=>p.filter(x=>x.id!==id));}
+  function saveTaux(u){setMenus(u);}
+  async function handleInstall(){if(!dp)return;dp.prompt();await dp.userChoice;setDp(null);}
+
+  const PAGES=[["home","🏠","Accueil"],["saisie","➕","Commande"],["tableau","📋","Tableau"],["cumul","📊","Cumul"],["depenses","💸","Dépenses"]];
+
+  return(
+    <div className="layout">
+      <div className="header">
+        <div><div style={{color:"#C8860A",fontSize:11,fontStyle:"italic"}}>Café</div><div style={{color:"#FFD980",fontSize:20,fontWeight:"bold"}}>L Petit Coin</div></div>
+        <div style={{color:"#C8860A",fontSize:11,fontStyle:"italic",textAlign:"right"}}>Gestion<br/>des commandes</div>
+      </div>
+      <div className="goldbar"/>
+      <div className="content">
+        {page==="home"     && <PageHome commandes={commandes} cumul={cumul} depenses={depenses} setPage={setPage} deferredPrompt={dp} onInstall={handleInstall}/>}
+        {page==="saisie"   && <PageSaisie menus={menus} onAjouter={ajouterCommande} setPage={setPage}/>}
+        {page==="tableau"  && <PageTableau commandes={commandes} depenses={depenses} totaux={totaux} onSupprimer={supprimerCommande} onReset={()=>{setCommandes([]);setCumul({...CUMUL0});try{localStorage.removeItem('clpc_commandes');localStorage.removeItem('clpc_cumul');}catch{}}} setPage={setPage}/>}
+        {page==="cumul"    && <PageCumul cumul={cumul} depenses={depenses} onReset={()=>setCumul({...CUMUL0})}/>}
+        {page==="depenses" && <PageDepenses depenses={depenses} cumul={cumul} onAjouter={ajouterDepense} onSupprimer={supprimerDepense}/>}
+        {page==="taux"     && <PageTaux menus={menus} onSave={saveTaux} setPage={setPage}/>}
+        {page==="ajout"    && <PageAjout onAjouter={p=>setMenus(m=>[...m,p])} setPage={setPage}/>}
+      </div>
+      <nav className="navbar">
+        {PAGES.map(([id,icon,label])=>(
+          <button key={id} style={S.navB(page===id)} onClick={()=>setPage(id)}>
+            <div style={{fontSize:18}}>{icon}</div>
+            <div>{label}</div>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
